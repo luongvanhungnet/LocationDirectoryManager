@@ -1,0 +1,24 @@
+CREATE TABLE IF NOT EXISTS users (
+ id BIGSERIAL PRIMARY KEY, username TEXT UNIQUE NOT NULL, password TEXT NOT NULL,
+ display_name TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS sessions (
+ token TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ expires_at TIMESTAMPTZ NOT NULL DEFAULT now()+interval '7 days'
+);
+CREATE TABLE IF NOT EXISTS places (
+ user_id BIGINT NOT NULL REFERENCES users(id), id TEXT NOT NULL,
+ data JSONB NOT NULL, revision BIGINT NOT NULL DEFAULT 1, deleted BOOLEAN NOT NULL DEFAULT false,
+ PRIMARY KEY(user_id,id)
+);
+CREATE TABLE IF NOT EXISTS shares (
+ id BIGSERIAL PRIMARY KEY, sender BIGINT NOT NULL REFERENCES users(id),
+ recipient BIGINT NOT NULL REFERENCES users(id), place JSONB NOT NULL,
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','rejected')),
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS shares_recipient ON shares(recipient,status);
+CREATE TABLE IF NOT EXISTS backups (
+ id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id),
+ data JSONB NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

@@ -1,0 +1,1 @@
+{"name":"location-directory-manager","version-string":"1.0.0","dependencies":["nlohmann-json","libpqxx","libsodium","openssl","spdlog","gtest"],"features":{"desktop":{"description":"Qt desktop","dependencies":["qtbase","qtdeclarative"]}}}

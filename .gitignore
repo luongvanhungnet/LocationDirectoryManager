@@ -1,0 +1,5 @@
+build*/
+.env
+certs/
+*.sqlite*
+__pycache__/
