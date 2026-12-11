@@ -1,115 +1,25 @@
-# Location Directory Manager
+# Quản lý danh mục địa điểm
 
-Ứng dụng C++20 quản lý địa điểm yêu thích theo [đặc tả](docs/specifiction.txt),
-gồm client desktop **Qt 6/QML**, server **Linux epoll/TLS 1.3**, PostgreSQL và SQLite offline.
+Ứng dụng dòng lệnh tiếng Việt viết bằng C. Client và server giao tiếp qua TCP/IPv4. Server lưu tài khoản, danh mục, bản sao lưu và hộp thư chia sẻ trong tệp places.db tại thư mục chạy server.
 
-Đã triển khai: đăng ký/đăng nhập/đăng xuất, phiên có thời hạn, hồ sơ và tìm bạn,
-CRUD địa điểm, danh mục, tìm kiếm/bộ lọc, yêu thích, thẻ, ghi chú, chia sẻ theo username,
-thông báo khi đăng nhập, nhận/từ chối chia sẻ, dấu nguồn chia sẻ, đồng bộ hai chiều,
-giữ bản xung đột, sao lưu và khôi phục có lịch sử.
+## Biên dịch và chạy trên Ubuntu
 
-## Chạy server bằng Docker (Ubuntu 24.04 + PostgreSQL 17)
+    sudo apt install build-essential libsqlite3-dev libssl-dev
+    make
+    ./server 5500
 
-Tại thư mục gốc trong Bash/WSL:
+Mở terminal khác trong cùng thư mục.
 
-```bash
-cp .env.example .env
-# Sửa DB_PASSWORD trong .env thành mật khẩu ngẫu nhiên, chỉ dùng ký tự URL-safe.
-bash scripts/dev-cert.sh
-sudo chown 10001:10001 certs/server.key
-docker compose up --build -d
-docker compose logs -f server
-```
+    ./client 127.0.0.1 5500
 
-Server nghe cổng **7443**. PostgreSQL chỉ truy cập trong mạng Compose, dữ liệu lưu volume.
-Schema khởi tạo tự động khi volume DB trống. Chứng chỉ tạo bằng script chỉ phục vụ local;
-production cần chứng chỉ/hostname thật. Không commit `.env`, private key hoặc database.
+Có thể mở thêm client để thử với hai tài khoản cùng lúc. Với client trên máy khác, dùng địa chỉ IPv4 của máy server. Kết nối TCP hiện truyền dữ liệu trực tiếp và phù hợp để chạy cục bộ hoặc trên mạng thực hành tin cậy.
 
-## Build toàn bộ trên Ubuntu/WSL
+## Sử dụng
 
-```bash
-sudo apt-get update
-sudo apt-get install -y g++ cmake ninja-build pkg-config \
-  libpqxx-dev libsodium-dev libssl-dev libspdlog-dev nlohmann-json3-dev libgtest-dev \
-  qt6-base-dev qt6-declarative-dev qml6-module-qtquick \
-  qml6-module-qtquick-controls qml6-module-qtquick-layouts \
-  qml6-module-qtquick-templates qml6-module-qtqml-workerscript
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build build -j4
-ctest --test-dir build --output-on-failure
-./build/client/ldm-client
-```
+1. Đăng ký rồi đăng nhập. Tên tài khoản có 1–32 ký tự ASCII gồm chữ cái, chữ số hoặc dấu gạch dưới. Mật khẩu tối thiểu 8 byte.
+2. Thêm địa điểm bằng tên, danh mục và địa chỉ. Mỗi trường nhập tối đa 255 byte UTF-8. Danh mục là văn bản tự nhập, ví dụ Ăn uống, Cà phê, Rạp phim hoặc Thời trang.
+3. Chọn **Sao lưu danh mục** để lưu ảnh chụp danh mục cá nhân trên server. Lần sao lưu sau ghi đè bản cũ. **Phục hồi danh mục** thay thế danh mục hiện tại bằng bản gần nhất sau khi xác nhận; hộp thư chia sẻ vẫn hoạt động độc lập.
+4. Để chia sẻ, lấy mã từ **Xem danh mục** rồi nhập mã và tên tài khoản bạn bè, ví dụ @lan.
+5. Khi bạn bè đăng nhập, server thông báo số chia sẻ đang chờ. Người nhận mở mục 7 để xem, rồi nhập mã chia sẻ ở mục 8 để lưu. Mục đã lưu hiển thị **Chia sẻ bởi @tên** trong danh mục cá nhân.
 
-Trong client: host `localhost`, port `7443`, CA là **đường dẫn tuyệt đối tới
-`certs/server.crt`** (đường dẫn Linux khi chạy trong WSL, Windows khi chạy native).
-Kết nối TLS → đăng ký tài khoản (username 3–32 ký tự chữ/số/underscore, mật khẩu ít nhất
-10 byte) → đăng nhập. Tạo hai tài khoản để thử chia sẻ. Bản chia sẻ có nhãn người gửi.
-
-Chọn **Mở offline** với username đã dùng để truy cập SQLite trên máy cá nhân.
-Chỉnh sửa vẫn được giữ khi ngắt mạng; đăng nhập lại và đồng bộ khi có mạng.
-Thông báo cập nhật khi đăng nhập và mỗi 15 giây. Sao lưu cần chờ dữ liệu đồng bộ xong.
-
-Chỉ build server: `-DBUILD_CLIENT=OFF`. Chỉ build client Windows: `-DBUILD_SERVER=OFF`.
-Có thể dùng Qt Creator với Qt 6.4+ và CMake. Với vcpkg, truyền
-`-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`;
-feature `desktop` bổ sung Qt. Compiler/triplet của Qt và vcpkg phải tương thích.
-
-## Server không dùng Docker
-
-Cài PostgreSQL 17+, tạo database/user riêng, chạy migration bằng chủ sở hữu database:
-
-```bash
-export DATABASE_URL='postgresql://locations:your_password@localhost:5432/locations'
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f database/migrations/001_initial.sql
-export TLS_CERT="$PWD/certs/server.crt"
-export TLS_KEY="$PWD/certs/server.key"
-export PORT=7443
-./build/server/ldm-server
-```
-
-Đặt `DATABASE_URL` trước lệnh migration. Giữ `ldm-backup-worker` cùng thư mục với
-`ldm-server`; backup dùng fork/exec và socketpair gọi helper này.
-Log stdout chứa lỗi request và thống kê số kết nối mỗi phút; dừng bằng SIGINT/SIGTERM.
-
-## Kiểm thử tích hợp và tải
-
-Dùng database **riêng cho kiểm thử** đã chạy migration. Test tạo tài khoản mới với suffix
-ngẫu nhiên và giữ dữ liệu để kiểm tra; không dùng database production.
-
-```bash
-export DATABASE_URL='postgresql://test_user:test_password@localhost/test_database'
-python3 tests/integration/test_flow.py
-```
-
-Test tự tạo chứng chỉ tạm, chọn port trống, chạy server và dừng sau khi kiểm tra.
-`scripts/setup-test-db.sql` là tùy chọn tạo DB local bằng superuser, chứa mật khẩu
-chỉ dùng cho kiểm thử; không sử dụng khi triển khai.
-
-Load tester cần server đang chạy và tài khoản đã đăng ký:
-
-```bash
-export LDM_LOAD_PASSWORD='your_test_password'
-./build/server/ldm-load localhost 7443 certs/server.crt test_user 100 10
-```
-
-Kiểm tra bộ nhớ:
-
-```bash
-cmake -S . -B build-asan -G Ninja -DBUILD_CLIENT=OFF -DENABLE_ASAN=ON
-cmake --build build-asan -j4
-ctest --test-dir build-asan --output-on-failure
-LDM_BUILD_DIR=build-asan python3 tests/integration/test_flow.py
-# Hoặc sau khi cài valgrind, với bản build Debug không ASan:
-bash scripts/test-valgrind.sh
-```
-
-## Tài liệu
-
-- [Giao thức và danh sách API](docs/protocol.md)
-- [Kiến trúc, cách đồng bộ và giới hạn hiện tại](docs/architecture.md)
-- [Schema PostgreSQL](database/migrations/001_initial.sql)
-- [Kết quả kiểm tra local và môi trường đã dùng](docs/testing.md)
-
-Server triển khai dùng Ubuntu 24.04 qua Docker. Kiểm tra local có thể dùng WSL Linux;
-build Windows native áp dụng cho client, vì server dùng API riêng Linux.
-"# LocationDirectoryManager" 
+Mật khẩu được lưu dưới dạng PBKDF2-HMAC-SHA256 với salt riêng cho từng tài khoản. Tệp places.db được tạo tự động. Lệnh make clean chỉ xóa chương trình đã biên dịch.
