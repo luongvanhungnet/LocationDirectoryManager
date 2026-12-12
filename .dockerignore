@@ -1,6 +1,0 @@
-build*
-.git
-.env
-certs
-*.sqlite*
-**/__pycache__
