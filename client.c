@@ -378,8 +378,17 @@ static void inputValue(const char *value, int width) {
     fflush(stdout);
 }
 
+static void maskValue(const char *value, char *masked, size_t size) {
+    size_t count = 0;
+    for (size_t i = 0; value[i] && count + 1 < size; i++) {
+        if (((unsigned char)value[i] & 0xc0) != 0x80)
+            masked[count++] = '*';
+    }
+    masked[count] = '\0';
+}
+
 static int readFramedValue(char *value, size_t size, int width,
-                           const struct termios *original) {
+                           const struct termios *original, int mask) {
     size_t length = 0;
     size_t overflow = 0;
     int invalid = 0;
@@ -409,7 +418,13 @@ static int readFramedValue(char *value, size_t size, int width,
             invalid = 1;
         }
         value[length] = '\0';
-        inputValue(value, width);
+        if (mask) {
+            char masked[SIZE];
+            maskValue(value, masked, sizeof(masked));
+            inputValue(masked, width);
+        } else {
+            inputValue(value, width);
+        }
     }
     tcsetattr(STDIN_FILENO, TCSANOW, original);
     fputs("\r\n", stdout);
@@ -449,7 +464,8 @@ static int readInput(const char *label, char *value, size_t size, int width) {
         editing.c_cc[VMIN] = 1;
         editing.c_cc[VTIME] = 0;
         if (tcsetattr(STDIN_FILENO, TCSANOW, &editing) == 0)
-            return readFramedValue(value, size, width, &original);
+            return readFramedValue(value, size, width, &original,
+                                   strcmp(label, "Mật khẩu") == 0);
     }
 
     if (!fgets(value, size, stdin))

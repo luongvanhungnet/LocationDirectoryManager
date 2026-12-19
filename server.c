@@ -320,20 +320,19 @@ static sqlite3 *openDatabase(void) {
     return db;
 }
 
-static void handleClient(int fd) {
-    sqlite3 *db = openDatabase();
-    if (!db)
-        return;
+typedef struct {
+    int fd;
+    char owner[33];
+} ClientSession;
 
-    char owner[33] = "";
-    char frame[SIZE];
-    while (transferFrame(fd, frame, 0) == 0) {
-        int result = handleRequest(fd, db, owner, frame);
-        OPENSSL_cleanse(frame, sizeof(frame));
-        if (result < 0 || reply(fd, 'E', "") < 0)
-            break;
+static void removeClient(struct pollfd *fds, ClientSession *clients, nfds_t *nfds, nfds_t index) {
+    close(fds[index].fd);
+    OPENSSL_cleanse(clients[index].owner, sizeof(clients[index].owner));
+    if (index < *nfds - 1) {
+        fds[index] = fds[*nfds - 1];
+        clients[index] = clients[*nfds - 1];
     }
-    sqlite3_close(db);
+    (*nfds)--;
 }
 
 int main(int argc, char *argv[]) {
@@ -345,20 +344,20 @@ int main(int argc, char *argv[]) {
 
     umask(0077);
     signal(SIGPIPE, SIG_IGN);
-    signal(SIGCHLD, SIG_IGN);
     sqlite3 *db = openDatabase();
     if (!db)
         return 1;
     int status = sqlite3_exec(db, schema, NULL, NULL, NULL);
-    if (status != SQLITE_OK)
+    if (status != SQLITE_OK) {
         fprintf(stderr, "SQLite: %s\n", sqlite3_errmsg(db));
-    sqlite3_close(db);
-    if (status != SQLITE_OK)
+        sqlite3_close(db);
         return 1;
+    }
 
     int server = socket(AF_INET, SOCK_STREAM, 0);
     if (server < 0) {
         perror("socket");
+        sqlite3_close(db);
         return 1;
     }
 
@@ -369,36 +368,109 @@ int main(int argc, char *argv[]) {
     address.sin_addr.s_addr = htonl(INADDR_ANY);
     address.sin_port = htons(port);
     if (bind(server, (struct sockaddr *)&address, sizeof(address)) < 0 ||
-        listen(server, 10) < 0) {
+        listen(server, 10) < 0 ||
+        setNonBlocking(server) < 0) {
         perror("bind/listen");
         close(server);
+        sqlite3_close(db);
         return 1;
     }
+
+    nfds_t capacity = 64;
+    nfds_t nfds = 1;
+    struct pollfd *fds = calloc(capacity, sizeof(*fds));
+    ClientSession *clients = calloc(capacity, sizeof(*clients));
+    if (!fds || !clients) {
+        free(fds);
+        free(clients);
+        close(server);
+        sqlite3_close(db);
+        return 1;
+    }
+
+    fds[0].fd = server;
+    fds[0].events = POLLIN;
 
     printf("Server đang chạy trên cổng %d.\n", port);
     fflush(stdout);
     while (1) {
-        int fd = accept(server, NULL, NULL);
-        if (fd < 0) {
+        int ready = poll(fds, nfds, -1);
+        if (ready < 0) {
             if (errno == EINTR)
                 continue;
-            perror("accept");
+            perror("poll");
             break;
         }
-        // Moi ket noi co phien dang nhap va ket noi SQLite rieng.
-        pid_t child = fork();
-        if (child == 0) {
-            close(server);
-            if (setNonBlocking(fd) == 0)
-                handleClient(fd);
-            close(fd);
-            _exit(0);
+
+        if (fds[0].revents & POLLIN) {
+            while (1) {
+                int fd = accept(server, NULL, NULL);
+                if (fd < 0) {
+                    if (errno == EAGAIN || errno == EWOULDBLOCK)
+                        break;
+                    if (errno == EINTR)
+                        continue;
+                    perror("accept");
+                    break;
+                }
+                if (setNonBlocking(fd) < 0) {
+                    close(fd);
+                    continue;
+                }
+                if (nfds == capacity) {
+                    nfds_t newCap = capacity * 2;
+                    struct pollfd *newFds = realloc(fds, newCap * sizeof(*fds));
+                    ClientSession *newClients = realloc(clients, newCap * sizeof(*clients));
+                    if (!newFds || !newClients) {
+                        if (newFds)
+                            fds = newFds;
+                        if (newClients)
+                            clients = newClients;
+                        close(fd);
+                        continue;
+                    }
+                    fds = newFds;
+                    clients = newClients;
+                    capacity = newCap;
+                }
+                fds[nfds].fd = fd;
+                fds[nfds].events = POLLIN;
+                fds[nfds].revents = 0;
+                clients[nfds].fd = fd;
+                clients[nfds].owner[0] = '\0';
+                nfds++;
+            }
         }
-        if (child < 0)
-            perror("fork");
-        close(fd);
+
+        for (nfds_t i = 1; i < nfds; ) {
+            if (fds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                removeClient(fds, clients, &nfds, i);
+                continue;
+            }
+            if (fds[i].revents & POLLIN) {
+                char frame[SIZE];
+                if (transferFrame(fds[i].fd, frame, 0) < 0) {
+                    removeClient(fds, clients, &nfds, i);
+                    continue;
+                }
+                int result = handleRequest(fds[i].fd, db, clients[i].owner, frame);
+                OPENSSL_cleanse(frame, sizeof(frame));
+                if (result < 0 || reply(fds[i].fd, 'E', "") < 0) {
+                    removeClient(fds, clients, &nfds, i);
+                    continue;
+                }
+            }
+            i++;
+        }
     }
 
+    for (nfds_t i = 1; i < nfds; i++) {
+        close(fds[i].fd);
+        OPENSSL_cleanse(clients[i].owner, sizeof(clients[i].owner));
+    }
+    free(fds);
+    free(clients);
     close(server);
+    sqlite3_close(db);
     return 1;
 }
